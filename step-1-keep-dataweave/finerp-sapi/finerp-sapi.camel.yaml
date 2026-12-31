@@ -1,0 +1,188 @@
+- route:
+    id: createReceivable
+    description: Register a receivable in the ERP
+    from:
+      uri: direct
+      parameters:
+        name: createReceivable
+      steps:
+        - unmarshal:
+            id: read-request
+            description: JSON to a Map
+            json: {}
+        - setVariable:
+            id: keep-reference
+            description: The ERP does not send it back
+            name: reference
+            expression:
+              simple:
+                expression: "${body[reference]}"
+        - transform:
+            id: to-finerp
+            description: Receivable to the ERP layout
+            expression:
+              datasonnet:
+                resultType: java.lang.String
+                bodyMediaType: application/x-java-object
+                outputMediaType: application/json
+                expression: resource:classpath:dw/receivable-to-finerp.dwl
+        - to:
+            id: send-to-erp
+            uri: direct
+            parameters:
+              name: call-finerp
+        - to:
+            id: check-erp
+            uri: direct
+            parameters:
+              name: check-finerp
+        - transform:
+            id: to-receivable
+            description: ERP answer to receivable
+            expression:
+              datasonnet:
+                resultType: java.lang.String
+                bodyMediaType: application/x-java-object
+                outputMediaType: application/json
+                expression: resource:classpath:dw/finerp-to-receivable.dwl
+        - setHeader:
+            id: created
+            name: CamelHttpResponseCode
+            expression:
+              constant:
+                expression: "201"
+        - setHeader:
+            id: created-type
+            name: Content-Type
+            expression:
+              constant:
+                expression: application/json
+        - log:
+            id: log-registered
+            message: "finerp.receivable.registered ${body}"
+- route:
+    id: call-finerp
+    description: Call the ERP
+    routeConfigurationId: retry
+    from:
+      uri: direct
+      parameters:
+        name: call-finerp
+      steps:
+        - removeHeaders:
+            id: call-finerp-clean
+            pattern: "*"
+            excludePattern: X-Correlation-ID
+        - setHeaders:
+            id: call-finerp-headers
+            headers:
+              - name: CamelHttpMethod
+                expression:
+                  constant:
+                    expression: POST
+              - name: CamelHttpPath
+                expression:
+                  constant:
+                    expression: /erp/v1/titulos
+              - name: Content-Type
+                expression:
+                  constant:
+                    expression: application/json
+        - to:
+            id: call-finerp-http
+            description: ERP
+            uri: "{{finerp.url}}"
+            parameters:
+              okStatusCodeRange: 200-299,400-499
+              responseTimeout: "{{finerp.timeoutMs}}"
+              authMethod: Basic
+              authUsername: "RAW({{finerp.username}})"
+              authPassword: "RAW({{finerp.password}})"
+              authenticationPreemptive: true
+        - removeHeaders:
+            id: call-finerp-clean-answer
+            description: The headers of the called system do not leave
+            pattern: "*"
+            excludePattern: X-Correlation-ID|CamelHttpResponseCode
+- route:
+    id: check-finerp
+    description: Refusals of the ERP
+    from:
+      uri: direct
+      parameters:
+        name: check-finerp
+      steps:
+        - choice:
+            id: http-result
+            when:
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 500"
+                steps:
+                  - setVariable:
+                      id: type-erp-down
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: MULE:RETRY_EXHAUSTED
+                  - throwException:
+                      id: raise-erp-down
+                      message: ERP unavailable
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} in '401,403'"
+                steps:
+                  - setVariable:
+                      id: type-auth-failed
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: FINERP:AUTH_FAILED
+                  - throwException:
+                      id: raise-auth-failed
+                      message: Credencial da integração recusada pelo FinERP
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 400"
+                steps:
+                  - setVariable:
+                      id: type-rejected
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: FINERP:REJECTED
+                  - throwException:
+                      id: raise-rejected
+                      message: FinERP rejeitou a requisição
+                      exceptionType: java.lang.IllegalStateException
+        - unmarshal:
+            id: read-erp
+            description: JSON to a Map
+            json: {}
+        - choice:
+            id: erp-result
+            description: The ERP says 200 also when it refuses
+            when:
+              - expression:
+                  simple:
+                    expression: "${body[COD_RETORNO]} == 'E023'"
+                steps:
+                  - log:
+                      id: log-duplicate
+                      message: "finerp.receivable.duplicate ${variable.reference} ${body[NR_DOCUMENTO]}"
+              - expression:
+                  simple:
+                    expression: "${body[COD_RETORNO]} !regex '000'"
+                steps:
+                  - setVariable:
+                      id: type-rule-refused
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: FINERP:REJECTED
+                  - throwException:
+                      id: raise-rule-refused
+                      message: FinERP rejeitou o título por regra de negócio
+                      exceptionType: java.lang.IllegalStateException

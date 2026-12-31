@@ -1,0 +1,86 @@
+name: erp-test
+description: A receivable reaches the ERP in its own layout and the ERP document number comes back
+actions:
+  - camel:
+      cli:
+        run:
+          integration:
+            name: "simulated-systems"
+            file: "../simulated-systems/simulated-systems.camel.yaml"
+            systemProperties:
+              file: "../simulated-systems/application.properties"
+  - camel:
+      cli:
+        run:
+          integration:
+            name: "finerp-sapi"
+            file: "../../step-2-groovy/finerp-sapi/finerp-sapi.camel.yaml"
+            systemProperties:
+              file: "../../step-2-groovy/finerp-sapi/application.properties"
+          resources:
+            - "../../step-2-groovy/finerp-sapi/errors.camel.yaml"
+            - "../../step-2-groovy/finerp-sapi/api/openapi.yaml"
+            - "../../step-2-groovy/finerp-sapi/map/finerp-to-receivable.groovy"
+            - "../../step-2-groovy/finerp-sapi/map/receivable-to-finerp.groovy"
+            - "../../step-2-groovy/finerp-sapi/map/to-api-error.groovy"
+  - camel:
+      cli:
+        verify:
+          integration: "simulated-systems"
+          logMessage: "(simulated-systems) started"
+  - camel:
+      cli:
+        verify:
+          integration: "finerp-sapi"
+          logMessage: "(finerp-sapi) started"
+  - http:
+      client: "http://localhost:8084"
+      sendRequest:
+        POST:
+          path: "/api/receivables"
+          contentType: "application/json"
+          headers:
+            - name: "X-Correlation-ID"
+              value: "citrus-erp-1"
+            - name: "Idempotency-Key"
+              value: "citrus-erp-1"
+          body:
+            data: |
+              {"reference":"rsv-9f2a","customer":{"document":"00011122233","name":"Ana  Exemplo da Conceição","email":"Ana@Example.com"},"amount":{"value":150,"currency":"BRL"},"issueDate":"2026-11-21","dueDate":"2026-12-01","costCenter":"CLASSES","description":"Matrícula Vinyasa Iniciante","paymentReference":"pay-7c1d"}
+  - http:
+      client: "http://localhost:8084"
+      receiveResponse:
+        timeout: 60000
+        response:
+          status: "201"
+        validate:
+          - jsonPath:
+              - expression: "$.reference"
+                value: "rsv-9f2a"
+              - expression: "$.status"
+                value: "OPEN"
+  - camel:
+      cli:
+        verify:
+          integration: "simulated-systems"
+          logMessage: "MATRICULA VINYASA INICIANTE"
+  - http:
+      client: "http://localhost:8084"
+      sendRequest:
+        POST:
+          path: "/api/receivables"
+          contentType: "application/json"
+          headers:
+            - name: "X-Correlation-ID"
+              value: "citrus-erp-2"
+            - name: "Idempotency-Key"
+              value: "citrus-erp-2"
+          body:
+            data: |
+              {"reference":"rsv-9f2a","customer":{"document":"00011122233","name":"Ana  Exemplo da Conceição","email":"Ana@Example.com"},"amount":{"value":150,"currency":"BRL"},"issueDate":"2026-11-21","dueDate":"2026-12-01","costCenter":"UNKNOWN","description":"Matrícula Vinyasa Iniciante","paymentReference":"pay-7c1d"}
+  - http:
+      client: "http://localhost:8084"
+      receiveResponse:
+        timeout: 60000
+        response:
+          status: "400"

@@ -1,0 +1,3 @@
+# The ERP does not work: students can still enrol, the receivable is sent later (receiptPending)
+seed=42
+endpoint=http://localhost:8084/api error status=503 expect=createEnrollment:handled<=0

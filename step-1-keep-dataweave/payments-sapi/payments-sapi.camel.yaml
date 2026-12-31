@@ -1,0 +1,159 @@
+- route:
+    id: createCharge
+    description: Charge the student
+    from:
+      uri: direct
+      parameters:
+        name: createCharge
+      steps:
+        - setVariable:
+            id: keep-idempotency-key
+            name: idempotencyKey
+            expression:
+              simple:
+                expression: "${header.Idempotency-Key}"
+        - unmarshal:
+            id: read-request
+            description: JSON to a Map
+            json: {}
+        - transform:
+            id: to-processor
+            description: Charge to the format of the processor
+            expression:
+              datasonnet:
+                resultType: java.lang.String
+                bodyMediaType: application/x-java-object
+                outputMediaType: application/json
+                expression: resource:classpath:dw/charge-request-to-processor.dwl
+        - to:
+            id: send-to-processor
+            uri: direct
+            parameters:
+              name: call-processor
+        - to:
+            id: check-answer
+            uri: direct
+            parameters:
+              name: check-processor
+        - transform:
+            id: to-charge
+            description: Processor answer to charge
+            expression:
+              datasonnet:
+                resultType: java.lang.String
+                bodyMediaType: application/x-java-object
+                outputMediaType: application/json
+                expression: resource:classpath:dw/processor-to-charge.dwl
+        - setHeader:
+            id: created
+            name: CamelHttpResponseCode
+            expression:
+              constant:
+                expression: "201"
+        - setHeader:
+            id: created-type
+            name: Content-Type
+            expression:
+              constant:
+                expression: application/json
+        - log:
+            id: log-charged
+            message: "payments.charge.processed ${body}"
+- route:
+    id: call-processor
+    description: Call the payment processor
+    routeConfigurationId: retry
+    from:
+      uri: direct
+      parameters:
+        name: call-processor
+      steps:
+        - removeHeaders:
+            id: call-processor-clean
+            pattern: "*"
+            excludePattern: X-Correlation-ID
+        - setHeaders:
+            id: call-processor-headers
+            headers:
+              - name: CamelHttpMethod
+                expression:
+                  constant:
+                    expression: POST
+              - name: CamelHttpPath
+                expression:
+                  constant:
+                    expression: /v1/payments
+              - name: Authorization
+                expression:
+                  simple:
+                    expression: "Bearer {{processor.apiKey}}"
+              - name: Idempotency-Key
+                expression:
+                  simple:
+                    expression: "${variable.idempotencyKey}"
+              - name: Content-Type
+                expression:
+                  constant:
+                    expression: application/json
+        - to:
+            id: call-processor-http
+            description: Payment processor
+            uri: "{{processor.url}}"
+            parameters:
+              okStatusCodeRange: 200-299,400-499
+              responseTimeout: "{{processor.timeoutMs}}"
+        - removeHeaders:
+            id: call-processor-clean-answer
+            description: The headers of the called system do not leave
+            pattern: "*"
+            excludePattern: X-Correlation-ID|CamelHttpResponseCode
+- route:
+    id: check-processor
+    description: Refusals of the processor
+    from:
+      uri: direct
+      parameters:
+        name: check-processor
+      steps:
+        - choice:
+            id: processor-result
+            when:
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 500"
+                steps:
+                  - setVariable:
+                      id: type-processor-down
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: MULE:RETRY_EXHAUSTED
+                  - throwException:
+                      id: raise-processor-down
+                      message: Processor unavailable
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} == 402"
+                steps:
+                  - log:
+                      id: log-declined
+                      message: payments.charge.declined
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 400"
+                steps:
+                  - setVariable:
+                      id: type-rejected
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: PAYMENTS:REJECTED
+                  - throwException:
+                      id: raise-rejected
+                      message: Processador rejeitou a cobrança por dados inválidos
+                      exceptionType: java.lang.IllegalStateException
+        - unmarshal:
+            id: read-processor
+            description: JSON to a Map
+            json: {}

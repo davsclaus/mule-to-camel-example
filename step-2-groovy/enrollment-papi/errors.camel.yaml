@@ -1,0 +1,147 @@
+- restConfiguration:
+    clientError:
+      - status: "400"
+        body: |-
+          {
+            "code": "INVALID_REQUEST",
+            "message": "Requisição inválida",
+            "correlationId": "${escape(json,${header.X-Correlation-ID} ?: ${exchangeId})}",
+            "details": ${toJson(${variable.CamelRestErrorReasons})}
+          }
+      - status: "404"
+        body: |-
+          {
+            "code": "RESOURCE_NOT_FOUND",
+            "message": "Recurso não encontrado",
+            "correlationId": "${escape(json,${header.X-Correlation-ID} ?: ${exchangeId})}"
+          }
+      - status: "405"
+        body: |-
+          {
+            "code": "METHOD_NOT_ALLOWED",
+            "message": "Método não permitido",
+            "correlationId": "${escape(json,${header.X-Correlation-ID} ?: ${exchangeId})}"
+          }
+      - status: "406"
+        body: |-
+          {
+            "code": "NOT_ACCEPTABLE",
+            "message": "Formato de resposta não suportado",
+            "correlationId": "${escape(json,${header.X-Correlation-ID} ?: ${exchangeId})}"
+          }
+      - status: "415"
+        body: |-
+          {
+            "code": "UNSUPPORTED_MEDIA_TYPE",
+            "message": "Formato de requisição não suportado",
+            "correlationId": "${escape(json,${header.X-Correlation-ID} ?: ${exchangeId})}"
+          }
+- rest:
+    id: enrollment-papi
+    description: Enrolment API
+    openApi:
+      routeId: enrolment-api
+      specification: api/openapi.yaml
+      unmatchedRequestHandling: camel
+- routeConfiguration:
+    id: retry
+    description: "For the calls out: no answer (a status from 500 up has already been retried one layer down) is retried. After the last attempt the caller goes on with status 503"
+    onException:
+      - onException:
+          id: no-answer
+          exception:
+            - java.net.SocketException
+            - java.net.SocketTimeoutException
+            - java.net.UnknownHostException
+            - org.apache.hc.core5.http.NoHttpResponseException
+          redeliveryPolicy:
+            maximumRedeliveries: "{{retry.maxRetries}}"
+            redeliveryDelay: "{{retry.intervalMs}}"
+          continued:
+            constant:
+              expression: "true"
+          steps:
+            - log:
+                id: log-no-answer
+                message: "no answer after all attempts: ${exception.message}"
+                loggingLevel: WARN
+            - setBody:
+                id: no-answer-body
+                expression:
+                  simple:
+                    expression: "${null}"
+            - setHeader:
+                id: no-answer-status
+                name: CamelHttpResponseCode
+                expression:
+                  constant:
+                    expression: "503"
+- routeConfiguration:
+    description: Any error becomes an answer in the error format of the API contract
+    onException:
+      - onException:
+          id: any-error
+          exception:
+            - java.lang.Exception
+          handled:
+            constant:
+              expression: "true"
+          steps:
+            - to:
+                id: to-error-response
+                uri: direct
+                parameters:
+                  name: error-response
+- route:
+    id: error-response
+    description: Error answer
+    from:
+      uri: direct
+      parameters:
+        name: error-response
+      steps:
+        - filter:
+            id: no-error-type
+            description: Not raised by a route
+            expression:
+              simple:
+                expression: "${variable.errorType} == null"
+            steps:
+              - setVariable:
+                  id: type-unknown
+                  name: errorType
+                  expression:
+                    constant:
+                      expression: MULE:UNKNOWN
+        - transform:
+            id: error-to-api
+            description: Error type to status and message
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/to-api-error.groovy
+        - unmarshal:
+            id: read-error
+            description: JSON to a Map
+            json: {}
+        - log:
+            id: log-error
+            message: "request.failed status=${body[status]} code=${body[body][code]} type=${variable.errorType} cause=${exception.message}"
+            loggingLevel: WARN
+        - setHeader:
+            id: error-status
+            name: CamelHttpResponseCode
+            expression:
+              simple:
+                expression: "${body[status]}"
+        - setHeader:
+            id: error-content-type
+            name: Content-Type
+            expression:
+              constant:
+                expression: application/json
+        - setBody:
+            id: error-body
+            expression:
+              simple:
+                expression: "${toJson(${body[body]})}"

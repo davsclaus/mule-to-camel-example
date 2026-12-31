@@ -1,0 +1,170 @@
+# Requests that the API contract refuses. Written for this project from the error catalog of the Mule source (ApiErrors.dwl).
+# They are not recordings of Mule.
+port: 8082
+servers:
+  studio:
+    port: 8083
+  payments:
+    port: 8085
+  finerp:
+    port: 8084
+cases:
+  - id: RC-001
+    title: a body that does not follow the contract
+    when:
+      method: POST
+      path: /api/enrollments
+      headers:
+        X-Correlation-ID: corr-refused-1
+        Idempotency-Key: refused-0001
+      body:
+        unknown: 1
+    then:
+      status: 400
+      headers:
+        Content-Type: application/json
+      body:
+        code: INVALID_REQUEST
+        message: Requisição inválida
+        correlationId: corr-refused-1
+        details: '@notEmpty@'
+  - id: RC-002
+    title: no headers
+    when:
+      method: POST
+      path: /api/enrollments
+      headers:
+        Content-Type: application/json
+      body:
+        studentId: stu-001
+        classId: cls-101
+        paymentMethod:
+          type: CARD_TOKEN
+          token: tok-test-0001
+    then:
+      status: 400
+      headers:
+        Content-Type: application/json
+      body:
+        code: INVALID_REQUEST
+        message: Requisição inválida
+        correlationId: '@notEmpty@'
+        details: '@notEmpty@'
+  - id: RC-003
+    title: broken JSON
+    when:
+      method: POST
+      path: /api/enrollments
+      headers:
+        X-Correlation-ID: corr-refused-1
+        Idempotency-Key: refused-0001
+        Content-Type: application/json
+      body: '{"a":'
+    then:
+      status: 400
+      headers:
+        Content-Type: application/json
+      body:
+        code: INVALID_REQUEST
+        message: Requisição inválida
+        correlationId: corr-refused-1
+        details: '@notEmpty@'
+  - id: RC-004
+    title: a path that the API does not have
+    when:
+      method: GET
+      path: /api/nothing
+      headers:
+        X-Correlation-ID: corr-refused-1
+        Idempotency-Key: refused-0001
+    then:
+      status: 404
+      headers:
+        Content-Type: application/json
+      body:
+        code: RESOURCE_NOT_FOUND
+        message: Recurso não encontrado
+        correlationId: corr-refused-1
+  - id: RC-005
+    title: a method that the path does not have
+    when:
+      method: PUT
+      path: /api/enrollments
+      headers:
+        X-Correlation-ID: corr-refused-1
+        Idempotency-Key: refused-0001
+      body:
+        studentId: stu-001
+        classId: cls-101
+        paymentMethod:
+          type: CARD_TOKEN
+          token: tok-test-0001
+    then:
+      status: 405
+      headers:
+        Content-Type: application/json
+      body:
+        code: METHOD_NOT_ALLOWED
+        message: Método não permitido
+        correlationId: corr-refused-1
+  - id: RC-006
+    title: a client that only accepts XML
+    when:
+      method: POST
+      path: /api/enrollments
+      headers:
+        X-Correlation-ID: corr-refused-1
+        Idempotency-Key: refused-0001
+        Accept: application/xml
+      body:
+        studentId: stu-001
+        classId: cls-101
+        paymentMethod:
+          type: CARD_TOKEN
+          token: tok-test-0001
+    then:
+      status: 406
+      headers:
+        Content-Type: application/json
+      body:
+        code: NOT_ACCEPTABLE
+        message: Formato de resposta não suportado
+        correlationId: corr-refused-1
+  - id: RC-007
+    title: a request in plain text
+    when:
+      method: POST
+      path: /api/enrollments
+      headers:
+        X-Correlation-ID: corr-refused-1
+        Idempotency-Key: refused-0001
+        Content-Type: text/plain
+      body: hello
+    then:
+      status: 415
+      headers:
+        Content-Type: application/json
+      body:
+        code: UNSUPPORTED_MEDIA_TYPE
+        message: Formato de requisição não suportado
+        correlationId: corr-refused-1
+  - id: RC-008
+    title: a client that asks for JSON, and a body that does not follow the contract
+    when:
+      method: POST
+      path: /api/enrollments
+      headers:
+        X-Correlation-ID: corr-refused-1
+        Idempotency-Key: refused-0001
+        Accept: application/json
+      body:
+        unknown: 1
+    then:
+      status: 400
+      headers:
+        Content-Type: application/json
+      body:
+        code: INVALID_REQUEST
+        message: Requisição inválida
+        correlationId: corr-refused-1
+        details: '@notEmpty@'

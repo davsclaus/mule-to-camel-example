@@ -1,0 +1,156 @@
+- route:
+    id: call-studio
+    description: Call the studio system API
+    routeConfigurationId: retry
+    from:
+      uri: direct
+      parameters:
+        name: call-studio
+      steps:
+        - removeHeaders:
+            id: call-studio-clean
+            pattern: "*"
+            excludePattern: X-Correlation-ID
+        - setHeaders:
+            id: call-studio-headers
+            headers:
+              - name: CamelHttpMethod
+                expression:
+                  simple:
+                    expression: "${variable.method}"
+              - name: CamelHttpPath
+                expression:
+                  simple:
+                    expression: "${variable.path}"
+              - name: client_id
+                expression:
+                  simple:
+                    expression: "{{sapi.clientId}}"
+              - name: client_secret
+                expression:
+                  simple:
+                    expression: "{{sapi.clientSecret}}"
+              - name: Idempotency-Key
+                expression:
+                  simple:
+                    expression: "${variable.idempotencyKey}"
+              - name: Content-Type
+                expression:
+                  constant:
+                    expression: application/json
+        - to:
+            id: call-studio-http
+            description: Studio system API
+            uri: "{{sapi.studio.url}}"
+            parameters:
+              throwExceptionOnFailure: false
+              responseTimeout: "{{sapi.timeoutMs}}"
+        - removeHeaders:
+            id: call-studio-clean-answer
+            description: The headers of the called system do not leave
+            pattern: "*"
+            excludePattern: X-Correlation-ID|CamelHttpResponseCode
+- route:
+    id: call-payments
+    description: Call the payments system API
+    routeConfigurationId: retry
+    from:
+      uri: direct
+      parameters:
+        name: call-payments
+      steps:
+        - removeHeaders:
+            id: call-payments-clean
+            pattern: "*"
+            excludePattern: X-Correlation-ID
+        - setHeaders:
+            id: call-payments-headers
+            headers:
+              - name: CamelHttpMethod
+                expression:
+                  simple:
+                    expression: "${variable.method}"
+              - name: CamelHttpPath
+                expression:
+                  simple:
+                    expression: "${variable.path}"
+              - name: client_id
+                expression:
+                  simple:
+                    expression: "{{sapi.clientId}}"
+              - name: client_secret
+                expression:
+                  simple:
+                    expression: "{{sapi.clientSecret}}"
+              - name: Idempotency-Key
+                expression:
+                  simple:
+                    expression: "${variable.idempotencyKey}"
+              - name: Content-Type
+                expression:
+                  constant:
+                    expression: application/json
+        - to:
+            id: call-payments-http
+            description: Payments system API
+            uri: "{{sapi.payments.url}}"
+            parameters:
+              throwExceptionOnFailure: false
+              responseTimeout: "{{sapi.timeoutMs}}"
+        - removeHeaders:
+            id: call-payments-clean-answer
+            description: The headers of the called system do not leave
+            pattern: "*"
+            excludePattern: X-Correlation-ID|CamelHttpResponseCode
+- route:
+    id: call-finerp
+    description: Call the finerp system API
+    routeConfigurationId: retry
+    from:
+      uri: direct
+      parameters:
+        name: call-finerp
+      steps:
+        - removeHeaders:
+            id: call-finerp-clean
+            pattern: "*"
+            excludePattern: X-Correlation-ID
+        - setHeaders:
+            id: call-finerp-headers
+            headers:
+              - name: CamelHttpMethod
+                expression:
+                  simple:
+                    expression: "${variable.method}"
+              - name: CamelHttpPath
+                expression:
+                  simple:
+                    expression: "${variable.path}"
+              - name: client_id
+                expression:
+                  simple:
+                    expression: "{{sapi.clientId}}"
+              - name: client_secret
+                expression:
+                  simple:
+                    expression: "{{sapi.clientSecret}}"
+              - name: Idempotency-Key
+                expression:
+                  simple:
+                    expression: "${variable.idempotencyKey}"
+              - name: Content-Type
+                expression:
+                  constant:
+                    expression: application/json
+        - to:
+            id: call-finerp-http
+            description: ERP system API
+            uri: "{{sapi.finerp.url}}"
+            parameters:
+              throwExceptionOnFailure: false
+              responseTimeout: "{{sapi.timeoutMs}}"
+        - removeHeaders:
+            id: call-finerp-clean-answer
+            description: The headers of the called system do not leave
+            pattern: "*"
+            excludePattern: X-Correlation-ID|CamelHttpResponseCode

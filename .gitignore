@@ -1,0 +1,7 @@
+.camel-jbang/
+node_modules/
+logs/
+test/replay/results/
+.citrus-jbang/
+target/
+.DS_Store

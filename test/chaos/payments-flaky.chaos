@@ -1,0 +1,3 @@
+# Every second call to payments gets no answer: the retry, with the same idempotency key, recovers it
+seed=42
+endpoint=http://localhost:8085/api error exception=java.net.SocketTimeoutException rate=every:2 expect=createEnrollment:handled<=0

@@ -1,0 +1,218 @@
+name: enrolment-test
+description: A student enrols through all five applications, a declined card frees the seat, and an ERP that is down does not lose the enrolment
+actions:
+  - camel:
+      cli:
+        run:
+          integration:
+            name: "simulated-systems"
+            file: "../simulated-systems/simulated-systems.camel.yaml"
+            systemProperties:
+              file: "../simulated-systems/application.properties"
+  - camel:
+      cli:
+        run:
+          integration:
+            name: "studio-sapi"
+            file: "../../step-2-groovy/studio-sapi/studio-sapi.camel.yaml"
+            systemProperties:
+              file: "../../step-2-groovy/studio-sapi/application.properties"
+          resources:
+            - "../../step-2-groovy/studio-sapi/errors.camel.yaml"
+            - "../../step-2-groovy/studio-sapi/api/openapi.yaml"
+            - "../../step-2-groovy/studio-sapi/map/booking-to-reservation.groovy"
+            - "../../step-2-groovy/studio-sapi/map/reservation-request-to-booking.groovy"
+            - "../../step-2-groovy/studio-sapi/map/studio-member-to-student.groovy"
+            - "../../step-2-groovy/studio-sapi/map/studio-session-to-class.groovy"
+            - "../../step-2-groovy/studio-sapi/map/to-api-error.groovy"
+  - camel:
+      cli:
+        run:
+          integration:
+            name: "finerp-sapi"
+            file: "../../step-2-groovy/finerp-sapi/finerp-sapi.camel.yaml"
+            systemProperties:
+              file: "../../step-2-groovy/finerp-sapi/application.properties"
+          resources:
+            - "../../step-2-groovy/finerp-sapi/errors.camel.yaml"
+            - "../../step-2-groovy/finerp-sapi/api/openapi.yaml"
+            - "../../step-2-groovy/finerp-sapi/map/finerp-to-receivable.groovy"
+            - "../../step-2-groovy/finerp-sapi/map/receivable-to-finerp.groovy"
+            - "../../step-2-groovy/finerp-sapi/map/to-api-error.groovy"
+  - camel:
+      cli:
+        run:
+          integration:
+            name: "payments-sapi"
+            file: "../../step-2-groovy/payments-sapi/payments-sapi.camel.yaml"
+            systemProperties:
+              file: "../../step-2-groovy/payments-sapi/application.properties"
+          resources:
+            - "../../step-2-groovy/payments-sapi/errors.camel.yaml"
+            - "../../step-2-groovy/payments-sapi/api/openapi.yaml"
+            - "../../step-2-groovy/payments-sapi/map/charge-request-to-processor.groovy"
+            - "../../step-2-groovy/payments-sapi/map/processor-to-charge.groovy"
+            - "../../step-2-groovy/payments-sapi/map/to-api-error.groovy"
+  - camel:
+      cli:
+        run:
+          integration:
+            name: "enrollment-papi"
+            file: "../../step-2-groovy/enrollment-papi/enrollment-papi.camel.yaml"
+            systemProperties:
+              file: "../../step-2-groovy/enrollment-papi/application.properties"
+          resources:
+            - "../../step-2-groovy/enrollment-papi/errors.camel.yaml"
+            - "../../step-2-groovy/enrollment-papi/system-api-clients.camel.yaml"
+            - "../../step-2-groovy/enrollment-papi/api/openapi.yaml"
+            - "../../step-2-groovy/enrollment-papi/map/build-charge-request.groovy"
+            - "../../step-2-groovy/enrollment-papi/map/build-receivable-request.groovy"
+            - "../../step-2-groovy/enrollment-papi/map/build-reservation-request.groovy"
+            - "../../step-2-groovy/enrollment-papi/map/enrollment-eligibility.groovy"
+            - "../../step-2-groovy/enrollment-papi/map/enrollment-response.groovy"
+            - "../../step-2-groovy/enrollment-papi/map/to-api-error.groovy"
+  - camel:
+      cli:
+        run:
+          integration:
+            name: "student-app-xapi"
+            file: "../../step-2-groovy/student-app-xapi/student-app-xapi.camel.yaml"
+            systemProperties:
+              file: "../../step-2-groovy/student-app-xapi/application.properties"
+          resources:
+            - "../../step-2-groovy/student-app-xapi/errors.camel.yaml"
+            - "../../step-2-groovy/student-app-xapi/api/openapi.yaml"
+            - "../../step-2-groovy/student-app-xapi/map/app-request-to-enrollment.groovy"
+            - "../../step-2-groovy/student-app-xapi/map/enrollment-to-app-response.groovy"
+            - "../../step-2-groovy/student-app-xapi/map/process-error-to-app-error.groovy"
+            - "../../step-2-groovy/student-app-xapi/map/to-api-error.groovy"
+  - camel:
+      cli:
+        verify:
+          integration: "simulated-systems"
+          logMessage: "(simulated-systems) started"
+  - camel:
+      cli:
+        verify:
+          integration: "studio-sapi"
+          logMessage: "(studio-sapi) started"
+  - camel:
+      cli:
+        verify:
+          integration: "finerp-sapi"
+          logMessage: "(finerp-sapi) started"
+  - camel:
+      cli:
+        verify:
+          integration: "payments-sapi"
+          logMessage: "(payments-sapi) started"
+  - camel:
+      cli:
+        verify:
+          integration: "enrollment-papi"
+          logMessage: "(enrollment-papi) started"
+  - camel:
+      cli:
+        verify:
+          integration: "student-app-xapi"
+          logMessage: "(student-app-xapi) started"
+  - http:
+      client: "http://localhost:8081"
+      sendRequest:
+        POST:
+          path: "/api/me/enrollments"
+          contentType: "application/json"
+          headers:
+            - name: "X-Correlation-ID"
+              value: "citrus-1"
+            - name: "Idempotency-Key"
+              value: "citrus-1-key"
+            - name: "X-Student-Id"
+              value: "stu-001"
+          body:
+            data: |
+              {"classId":"cls-101","cardToken":"tok_ok_1234"}
+  - http:
+      client: "http://localhost:8081"
+      receiveResponse:
+        timeout: 60000
+        response:
+          status: "201"
+        validate:
+          - jsonPath:
+              - expression: "$.headline"
+                value: "Inscrição confirmada!"
+              - expression: "$.amountLabel"
+                value: "R$ 150,00"
+              - expression: "$.receiptPending"
+                value: "false"
+  - camel:
+      cli:
+        verify:
+          integration: "simulated-systems"
+          logMessage: "STUDIO seat confirmed"
+  - http:
+      client: "http://localhost:8081"
+      sendRequest:
+        POST:
+          path: "/api/me/enrollments"
+          contentType: "application/json"
+          headers:
+            - name: "X-Correlation-ID"
+              value: "citrus-2"
+            - name: "Idempotency-Key"
+              value: "citrus-2-key"
+            - name: "X-Student-Id"
+              value: "stu-001"
+          body:
+            data: |
+              {"classId":"cls-101","cardToken":"tok_declined"}
+  - http:
+      client: "http://localhost:8081"
+      receiveResponse:
+        timeout: 60000
+        response:
+          status: "422"
+        validate:
+          - jsonPath:
+              - expression: "$.code"
+                value: "PAYMENT_DECLINED"
+              - expression: "$.correlationId"
+                value: "citrus-2"
+  - camel:
+      cli:
+        verify:
+          integration: "simulated-systems"
+          logMessage: "STUDIO seat released"
+  - camel:
+      cli:
+        stop:
+          integration: "finerp-sapi"
+  - http:
+      client: "http://localhost:8081"
+      sendRequest:
+        POST:
+          path: "/api/me/enrollments"
+          contentType: "application/json"
+          headers:
+            - name: "X-Correlation-ID"
+              value: "citrus-3"
+            - name: "Idempotency-Key"
+              value: "citrus-3-key"
+            - name: "X-Student-Id"
+              value: "stu-001"
+          body:
+            data: |
+              {"classId":"cls-101","cardToken":"tok_ok_1234"}
+  - http:
+      client: "http://localhost:8081"
+      receiveResponse:
+        timeout: 60000
+        response:
+          status: "201"
+        validate:
+          - jsonPath:
+              - expression: "$.headline"
+                value: "Inscrição confirmada!"
+              - expression: "$.receiptPending"
+                value: "true"

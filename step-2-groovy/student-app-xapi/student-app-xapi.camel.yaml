@@ -1,0 +1,153 @@
+- route:
+    id: enrollInClass
+    description: Enrol from the app
+    from:
+      uri: direct
+      parameters:
+        name: enrollInClass
+      steps:
+        - filter:
+            id: no-correlation-id
+            description: "Optional in this contract: give it one"
+            expression:
+              simple:
+                expression: "${header.X-Correlation-ID} == null"
+            steps:
+              - setHeader:
+                  id: new-correlation-id
+                  name: X-Correlation-ID
+                  expression:
+                    simple:
+                      expression: "${uuid}"
+        - setVariable:
+            id: keep-student
+            name: studentId
+            expression:
+              simple:
+                expression: "${header.X-Student-Id}"
+        - setVariable:
+            id: keep-key-app
+            name: idempotencyKey
+            expression:
+              simple:
+                expression: "${header.Idempotency-Key}"
+        - unmarshal:
+            id: read-request
+            description: JSON to a Map
+            json: {}
+        - transform:
+            id: to-enrollment
+            description: App request to enrolment
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/app-request-to-enrollment.groovy
+        - to:
+            id: enrol
+            uri: direct
+            parameters:
+              name: call-enrollment
+        - filter:
+            id: is-unavailable
+            expression:
+              simple:
+                expression: "${header.CamelHttpResponseCode} >= 500"
+            steps:
+              - setVariable:
+                  id: type-unavailable
+                  name: errorType
+                  expression:
+                    constant:
+                      expression: PROCESS:UNAVAILABLE
+              - throwException:
+                  id: raise-unavailable
+                  message: Enrollment Process API indisponível
+                  exceptionType: java.lang.IllegalStateException
+        - unmarshal:
+            id: read-enrollment
+            description: JSON to a Map
+            json: {}
+        - choice:
+            id: is-enrolled
+            when:
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} == 201"
+                steps:
+                  - transform:
+                      id: to-app
+                      description: Enrolment to the screen of the app
+                      expression:
+                        groovy:
+                          resultType: java.lang.String
+                          expression: resource:classpath:map/enrollment-to-app-response.groovy
+            otherwise:
+              steps:
+                - transform:
+                    id: to-app-refusal
+                    description: Refusal in words for the student
+                    expression:
+                      groovy:
+                        resultType: java.lang.String
+                        expression: resource:classpath:map/process-error-to-app-error.groovy
+        - setHeader:
+            id: answer-type
+            name: Content-Type
+            expression:
+              constant:
+                expression: application/json
+        - log:
+            id: log-answered
+            message: "app.enrollment.answered status=${header.CamelHttpResponseCode}"
+- route:
+    id: call-enrollment
+    description: Call the enrolment process API
+    routeConfigurationId: retry
+    from:
+      uri: direct
+      parameters:
+        name: call-enrollment
+      steps:
+        - removeHeaders:
+            id: call-enrollment-clean
+            pattern: "*"
+            excludePattern: X-Correlation-ID
+        - setHeaders:
+            id: call-enrollment-headers
+            headers:
+              - name: CamelHttpMethod
+                expression:
+                  constant:
+                    expression: POST
+              - name: CamelHttpPath
+                expression:
+                  constant:
+                    expression: /enrollments
+              - name: client_id
+                expression:
+                  simple:
+                    expression: "{{papi.clientId}}"
+              - name: client_secret
+                expression:
+                  simple:
+                    expression: "{{papi.clientSecret}}"
+              - name: Idempotency-Key
+                expression:
+                  simple:
+                    expression: "${variable.idempotencyKey}"
+              - name: Content-Type
+                expression:
+                  constant:
+                    expression: application/json
+        - to:
+            id: call-enrollment-http
+            description: Enrolment API
+            uri: "{{papi.url}}"
+            parameters:
+              throwExceptionOnFailure: false
+              responseTimeout: "{{papi.timeoutMs}}"
+        - removeHeaders:
+            id: call-enrollment-clean-answer
+            description: The headers of the called system do not leave
+            pattern: "*"
+            excludePattern: X-Correlation-ID|CamelHttpResponseCode

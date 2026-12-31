@@ -1,0 +1,99 @@
+# The three outside systems, simulated: the studio, the payment processor and the FinERP.
+# A card token with "declined" in it is refused by the processor.
+- rest:
+    id: simulated-systems
+    get:
+      - path: /studio/v1/members/{id}
+        to: direct:member
+      - path: /studio/v1/sessions/{id}
+        to: direct:session
+    post:
+      - path: /studio/v1/bookings
+        to: direct:book
+      - path: /studio/v1/bookings/{id}/confirm
+        to: direct:confirm
+      - path: /processor/v1/payments
+        to: direct:pay
+      - path: /finerp/erp/v1/titulos
+        to: direct:erp
+    delete:
+      - path: /studio/v1/bookings/{id}
+        to: direct:release
+- route:
+    id: member
+    from:
+      uri: direct:member
+      steps:
+        - setBody:
+            simple: '{"id":"${header.id}","full_name":" Ana  Exemplo da Conceição ","email":" Ana@Example.COM ","tax_id":"000.111.222-33","active":true}'
+- route:
+    id: session
+    from:
+      uri: direct:session
+      steps:
+        - setBody:
+            simple: '{"id":"${header.id}","name":"Vinyasa Iniciante","kind":"yoga","starts_at":"2099-12-01T07:00:00-03:00","capacity":12,"booked":7,"price_cents":15000}'
+- route:
+    id: book
+    from:
+      uri: direct:book
+      steps:
+        - unmarshal:
+            json: {}
+        - setHeader:
+            name: CamelHttpResponseCode
+            constant: "201"
+        - setBody:
+            simple: '{"booking_id":"rsv-${random(1000,9999)}","member_id":"${body[member_id]}","session_id":"${body[session_id]}","state":"held","hold_expires_at":"2099-11-21T10:15:00-03:00"}'
+        - log: "STUDIO seat held ${body}"
+- route:
+    id: confirm
+    from:
+      uri: direct:confirm
+      steps:
+        - setBody:
+            simple: '{"booking_id":"${header.id}","member_id":"stu-001","session_id":"cls-101","state":"confirmed","hold_expires_at":null}'
+        - log: "STUDIO seat confirmed ${header.id}"
+- route:
+    id: release
+    from:
+      uri: direct:release
+      steps:
+        - log: "STUDIO seat released ${header.id}"
+        - setHeader:
+            name: CamelHttpResponseCode
+            constant: "204"
+        - setBody:
+            simple: "${null}"
+- route:
+    id: pay
+    from:
+      uri: direct:pay
+      steps:
+        - unmarshal:
+            json: {}
+        - choice:
+            when:
+              - simple: "${body[payment_method][card_token]} contains 'declined'"
+                steps:
+                  - setHeader:
+                      name: CamelHttpResponseCode
+                      constant: "402"
+                  - setBody:
+                      simple: '{"payment_id":"pay-${random(1000,9999)}","merchant_reference":"${body[merchant_reference]}","status":"declined","decline_code":"insufficient_funds","amount_minor":${body[amount_minor]},"currency":"BRL"}'
+            otherwise:
+              steps:
+                - setHeader:
+                    name: CamelHttpResponseCode
+                    constant: "201"
+                - setBody:
+                    simple: '{"payment_id":"pay-${random(1000,9999)}","merchant_reference":"${body[merchant_reference]}","status":"authorized","amount_minor":${body[amount_minor]},"currency":"BRL"}'
+        - log: "PROCESSOR ${body}"
+- route:
+    id: erp
+    from:
+      uri: direct:erp
+      steps:
+        - log: "ERP received ${body}"
+        - setBody:
+            simple: '{"COD_RETORNO":"000","MSG":"OK","NR_DOCUMENTO":"000${random(100,999)}","ST_TITULO":"A"}'

@@ -1,0 +1,4 @@
+# The studio fails just after the card is charged. NOT MET today, as in Mule: the student gets 503, the card is charged, the seat is
+# only held. It recovers when the app resends with the same Idempotency-Key before the hold expires; if not, a refund by hand
+seed=42
+endpoint=http://localhost:8083/api error status=503 when="${variable.path} contains 'confirmation'" expect=createEnrollment:handled<=0

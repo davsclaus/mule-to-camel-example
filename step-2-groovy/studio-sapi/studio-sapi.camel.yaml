@@ -1,0 +1,379 @@
+- route:
+    id: getStudent
+    description: Read a student
+    from:
+      uri: direct
+      parameters:
+        name: getStudent
+      steps:
+        - setVariables:
+            id: student-request
+            variables:
+              - name: method
+                expression:
+                  constant:
+                    expression: GET
+              - name: path
+                expression:
+                  simple:
+                    expression: "/v1/members/${header.studentId}"
+        - to:
+            id: ask-student
+            uri: direct
+            parameters:
+              name: call-studio
+        - to:
+            id: check-student
+            uri: direct
+            parameters:
+              name: check-studio
+        - transform:
+            id: to-student
+            description: Studio member to student
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/studio-member-to-student.groovy
+        - setHeader:
+            id: student-type
+            name: Content-Type
+            expression:
+              constant:
+                expression: application/json
+- route:
+    id: getClass
+    description: Read a class
+    from:
+      uri: direct
+      parameters:
+        name: getClass
+      steps:
+        - setVariables:
+            id: class-request
+            variables:
+              - name: method
+                expression:
+                  constant:
+                    expression: GET
+              - name: path
+                expression:
+                  simple:
+                    expression: "/v1/sessions/${header.classId}"
+        - to:
+            id: ask-class
+            uri: direct
+            parameters:
+              name: call-studio
+        - to:
+            id: check-class
+            uri: direct
+            parameters:
+              name: check-studio
+        - transform:
+            id: to-class
+            description: Studio session to class
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/studio-session-to-class.groovy
+        - setHeader:
+            id: class-type
+            name: Content-Type
+            expression:
+              constant:
+                expression: application/json
+- route:
+    id: createReservation
+    description: Hold a seat
+    from:
+      uri: direct
+      parameters:
+        name: createReservation
+      steps:
+        - setVariable:
+            id: keep-key-reserve
+            name: idempotencyKey
+            expression:
+              simple:
+                expression: "${header.Idempotency-Key}"
+        - unmarshal:
+            id: read-reservation
+            description: JSON to a Map
+            json: {}
+        - transform:
+            id: to-booking
+            description: Reservation to studio booking
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/reservation-request-to-booking.groovy
+        - setVariables:
+            id: booking-request
+            variables:
+              - name: method
+                expression:
+                  constant:
+                    expression: POST
+              - name: path
+                expression:
+                  simple:
+                    expression: /v1/bookings
+        - to:
+            id: book
+            uri: direct
+            parameters:
+              name: call-studio
+        - to:
+            id: check-booking
+            uri: direct
+            parameters:
+              name: check-studio
+        - transform:
+            id: to-reservation
+            description: Studio booking to reservation
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/booking-to-reservation.groovy
+        - setHeader:
+            id: reserved
+            name: CamelHttpResponseCode
+            expression:
+              constant:
+                expression: "201"
+        - setHeader:
+            id: reserved-type
+            name: Content-Type
+            expression:
+              constant:
+                expression: application/json
+        - log:
+            id: log-reserved
+            message: "studio.reservation.created ${body}"
+- route:
+    id: confirmReservation
+    description: Confirm a seat
+    from:
+      uri: direct
+      parameters:
+        name: confirmReservation
+      steps:
+        - setVariable:
+            id: keep-key-confirm
+            name: idempotencyKey
+            expression:
+              simple:
+                expression: "${header.Idempotency-Key}"
+        - setVariables:
+            id: confirm-request
+            variables:
+              - name: method
+                expression:
+                  constant:
+                    expression: POST
+              - name: path
+                expression:
+                  simple:
+                    expression: "/v1/bookings/${header.reservationId}/confirm"
+        - setBody:
+            id: confirm-no-body
+            expression:
+              simple:
+                expression: "${null}"
+        - to:
+            id: confirm
+            uri: direct
+            parameters:
+              name: call-studio
+        - to:
+            id: check-confirm
+            uri: direct
+            parameters:
+              name: check-studio
+        - transform:
+            id: to-confirmed
+            description: Studio booking to reservation
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/booking-to-reservation.groovy
+        - setHeader:
+            id: confirmed-type
+            name: Content-Type
+            expression:
+              constant:
+                expression: application/json
+        - log:
+            id: log-confirmed
+            message: "studio.reservation.confirmed ${body}"
+- route:
+    id: cancelReservation
+    description: Release a seat
+    from:
+      uri: direct
+      parameters:
+        name: cancelReservation
+      steps:
+        - setVariables:
+            id: cancel-request
+            variables:
+              - name: method
+                expression:
+                  constant:
+                    expression: DELETE
+              - name: path
+                expression:
+                  simple:
+                    expression: "/v1/bookings/${header.reservationId}"
+        - setBody:
+            id: cancel-no-body
+            expression:
+              simple:
+                expression: "${null}"
+        - to:
+            id: cancel
+            uri: direct
+            parameters:
+              name: call-studio
+        - filter:
+            id: is-refused
+            description: "404: the seat is free already, which is what we want"
+            expression:
+              simple:
+                expression: "${header.CamelHttpResponseCode} >= 400 && ${header.CamelHttpResponseCode} != 404"
+            steps:
+              - to:
+                  id: check-cancel
+                  uri: direct
+                  parameters:
+                    name: check-studio
+        - setBody:
+            id: cancelled-no-body
+            expression:
+              simple:
+                expression: "${null}"
+        - setHeader:
+            id: cancelled
+            name: CamelHttpResponseCode
+            expression:
+              constant:
+                expression: "204"
+- route:
+    id: call-studio
+    description: Call the studio system
+    routeConfigurationId: retry
+    from:
+      uri: direct
+      parameters:
+        name: call-studio
+      steps:
+        - removeHeaders:
+            id: call-studio-clean
+            pattern: "*"
+            excludePattern: X-Correlation-ID
+        - setHeaders:
+            id: call-studio-headers
+            headers:
+              - name: CamelHttpMethod
+                expression:
+                  simple:
+                    expression: "${variable.method}"
+              - name: CamelHttpPath
+                expression:
+                  simple:
+                    expression: "${variable.path}"
+              - name: X-Api-Key
+                expression:
+                  simple:
+                    expression: "{{studio.apiKey}}"
+              - name: Idempotency-Key
+                expression:
+                  simple:
+                    expression: "${variable.idempotencyKey}"
+              - name: Content-Type
+                expression:
+                  constant:
+                    expression: application/json
+        - to:
+            id: call-studio-http
+            description: Studio system
+            uri: "{{studio.url}}"
+            parameters:
+              okStatusCodeRange: 200-299,400-499
+              responseTimeout: "{{studio.timeoutMs}}"
+        - removeHeaders:
+            id: call-studio-clean-answer
+            description: The headers of the called system do not leave
+            pattern: "*"
+            excludePattern: X-Correlation-ID|CamelHttpResponseCode
+- route:
+    id: check-studio
+    description: Refusals of the studio
+    from:
+      uri: direct
+      parameters:
+        name: check-studio
+      steps:
+        - choice:
+            id: studio-result
+            when:
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 500"
+                steps:
+                  - setVariable:
+                      id: type-studio-down
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: MULE:RETRY_EXHAUSTED
+                  - throwException:
+                      id: raise-studio-down
+                      message: Studio unavailable
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} == 404"
+                steps:
+                  - setVariable:
+                      id: type-not-found
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: STUDIO:NOT_FOUND
+                  - throwException:
+                      id: raise-not-found
+                      message: Recurso não encontrado no SaaS de estúdios
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} == 409"
+                steps:
+                  - setVariable:
+                      id: type-conflict
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: STUDIO:CONFLICT
+                  - throwException:
+                      id: raise-conflict
+                      message: Estado do recurso no SaaS de estúdios não permite a operação
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 400"
+                steps:
+                  - setVariable:
+                      id: type-rejected
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: STUDIO:REJECTED
+                  - throwException:
+                      id: raise-rejected
+                      message: SaaS de estúdios rejeitou a requisição
+                      exceptionType: java.lang.IllegalStateException
+        - unmarshal:
+            id: read-studio
+            description: JSON to a Map
+            json: {}

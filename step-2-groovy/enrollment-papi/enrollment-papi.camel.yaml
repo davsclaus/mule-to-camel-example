@@ -1,0 +1,769 @@
+- route:
+    id: createEnrollment
+    description: Paid enrolment, step by step
+    from:
+      uri: direct
+      parameters:
+        name: createEnrollment
+      steps:
+        - unmarshal:
+            id: read-request
+            description: JSON to a Map
+            json: {}
+        - setVariables:
+            id: keep-request
+            variables:
+              - name: request
+                expression:
+                  simple:
+                    expression: "${body}"
+              - name: enrollmentKey
+                expression:
+                  simple:
+                    expression: "${header.Idempotency-Key}"
+              - name: requestedAt
+                expression:
+                  simple:
+                    expression: "${date-with-timezone:now:UTC:yyyy-MM-dd'T'HH:mm:ss'Z'}"
+              - name: businessDate
+                expression:
+                  simple:
+                    expression: "${date-with-timezone:now:America/Sao_Paulo:yyyy-MM-dd}"
+        - log:
+            id: log-started
+            message: "enrollment.started student=${body[studentId]} class=${body[classId]}"
+        - to:
+            id: step-1
+            uri: direct
+            parameters:
+              name: load-student-and-class
+        - to:
+            id: step-2
+            uri: direct
+            parameters:
+              name: check-eligibility
+        - to:
+            id: step-3
+            uri: direct
+            parameters:
+              name: reserve-seat
+        - to:
+            id: step-4
+            uri: direct
+            parameters:
+              name: charge-student
+        - to:
+            id: step-5
+            uri: direct
+            parameters:
+              name: confirm-reservation
+        - to:
+            id: step-6
+            uri: direct
+            parameters:
+              name: sync-receivable
+        - transform:
+            id: to-enrollment
+            description: Enrolment confirmed
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/enrollment-response.groovy
+        - setHeader:
+            id: created
+            name: CamelHttpResponseCode
+            expression:
+              constant:
+                expression: "201"
+        - setHeader:
+            id: created-type
+            name: Content-Type
+            expression:
+              constant:
+                expression: application/json
+        - log:
+            id: log-completed
+            message: "enrollment.completed ${body}"
+- route:
+    id: load-student-and-class
+    description: 1. Read the student and the class
+    from:
+      uri: direct
+      parameters:
+        name: load-student-and-class
+      steps:
+        - setVariables:
+            id: student-request
+            variables:
+              - name: method
+                expression:
+                  constant:
+                    expression: GET
+              - name: path
+                expression:
+                  simple:
+                    expression: "/students/${variable.request[studentId]}"
+              - name: idempotencyKey
+                expression:
+                  simple:
+                    expression: "${null}"
+        - setBody:
+            id: student-no-body
+            expression:
+              simple:
+                expression: "${null}"
+        - to:
+            id: ask-student
+            uri: direct
+            parameters:
+              name: call-studio
+        - choice:
+            id: student-found
+            when:
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 500"
+                steps:
+                  - setVariable:
+                      id: type-student-down
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: STUDIO:UNAVAILABLE
+                  - throwException:
+                      id: raise-student-down
+                      message: Studio System API indisponível
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} == 404"
+                steps:
+                  - setVariable:
+                      id: type-student-not-found
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:STUDENT_NOT_FOUND
+                  - throwException:
+                      id: raise-student-not-found
+                      message: Aluno não encontrado no estúdio
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 400"
+                steps:
+                  - setVariable:
+                      id: type-student-error
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:INTEGRATION_ERROR
+                  - throwException:
+                      id: raise-student-error
+                      message: Resposta inesperada da Studio System API ao buscar aluno
+                      exceptionType: java.lang.IllegalStateException
+        - unmarshal:
+            id: read-student
+            description: JSON to a Map
+            json: {}
+        - setVariable:
+            id: keep-student
+            name: student
+            expression:
+              simple:
+                expression: "${body}"
+        - setVariables:
+            id: class-request
+            variables:
+              - name: method
+                expression:
+                  constant:
+                    expression: GET
+              - name: path
+                expression:
+                  simple:
+                    expression: "/classes/${variable.request[classId]}"
+              - name: idempotencyKey
+                expression:
+                  simple:
+                    expression: "${null}"
+        - setBody:
+            id: class-no-body
+            expression:
+              simple:
+                expression: "${null}"
+        - to:
+            id: ask-class
+            uri: direct
+            parameters:
+              name: call-studio
+        - choice:
+            id: class-found
+            when:
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 500"
+                steps:
+                  - setVariable:
+                      id: type-class-down
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: STUDIO:UNAVAILABLE
+                  - throwException:
+                      id: raise-class-down
+                      message: Studio System API indisponível
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} == 404"
+                steps:
+                  - setVariable:
+                      id: type-class-not-found
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:CLASS_NOT_FOUND
+                  - throwException:
+                      id: raise-class-not-found
+                      message: Aula não encontrada no estúdio
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 400"
+                steps:
+                  - setVariable:
+                      id: type-class-error
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:INTEGRATION_ERROR
+                  - throwException:
+                      id: raise-class-error
+                      message: Resposta inesperada da Studio System API ao buscar aula
+                      exceptionType: java.lang.IllegalStateException
+        - unmarshal:
+            id: read-class
+            description: JSON to a Map
+            json: {}
+        - setVariable:
+            id: keep-class
+            name: studioClass
+            expression:
+              simple:
+                expression: "${body}"
+- route:
+    id: check-eligibility
+    description: 2. Check the enrolment rules
+    from:
+      uri: direct
+      parameters:
+        name: check-eligibility
+      steps:
+        - transform:
+            id: rules
+            description: Rules that the enrolment breaks
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/enrollment-eligibility.groovy
+        - unmarshal:
+            id: read-rules
+            description: JSON to a Map
+            json: {}
+        - choice:
+            id: first-violation
+            when:
+              - expression:
+                  simple:
+                    expression: "${body[violations]} contains 'STUDENT_INACTIVE'"
+                steps:
+                  - setVariable:
+                      id: type-student-inactive
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:STUDENT_INACTIVE
+                  - throwException:
+                      id: raise-student-inactive
+                      message: Cadastro do aluno está inativo
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${body[violations]} contains 'CLASS_ALREADY_STARTED'"
+                steps:
+                  - setVariable:
+                      id: type-class-already-started
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:CLASS_ALREADY_STARTED
+                  - throwException:
+                      id: raise-class-already-started
+                      message: A aula já começou
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${body[violations]} contains 'CLASS_FULL'"
+                steps:
+                  - setVariable:
+                      id: type-class-full
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:CLASS_FULL
+                  - throwException:
+                      id: raise-class-full
+                      message: Aula sem vagas
+                      exceptionType: java.lang.IllegalStateException
+- route:
+    id: reserve-seat
+    description: 3. Hold a seat
+    from:
+      uri: direct
+      parameters:
+        name: reserve-seat
+      steps:
+        - transform:
+            id: to-reservation
+            description: Reservation request
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/build-reservation-request.groovy
+        - setVariables:
+            id: reserve-request
+            variables:
+              - name: method
+                expression:
+                  constant:
+                    expression: POST
+              - name: path
+                expression:
+                  simple:
+                    expression: /reservations
+              - name: idempotencyKey
+                expression:
+                  simple:
+                    expression: "${variable.enrollmentKey}:reserve"
+        - to:
+            id: reserve
+            uri: direct
+            parameters:
+              name: call-studio
+        - choice:
+            id: is-reserved
+            when:
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 500"
+                steps:
+                  - setVariable:
+                      id: type-reserve-down
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: STUDIO:UNAVAILABLE
+                  - throwException:
+                      id: raise-reserve-down
+                      message: Studio System API indisponível
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} == 409"
+                steps:
+                  - setVariable:
+                      id: type-full-meanwhile
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:CLASS_FULL
+                  - throwException:
+                      id: raise-full-meanwhile
+                      message: Aula lotou durante a reserva
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 400"
+                steps:
+                  - setVariable:
+                      id: type-reserve-error
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:INTEGRATION_ERROR
+                  - throwException:
+                      id: raise-reserve-error
+                      message: Resposta inesperada da Studio System API ao reservar
+                      exceptionType: java.lang.IllegalStateException
+        - unmarshal:
+            id: read-reservation
+            description: JSON to a Map
+            json: {}
+        - setVariable:
+            id: keep-reservation
+            name: reservation
+            expression:
+              simple:
+                expression: "${body}"
+- route:
+    id: charge-student
+    description: 4. Charge the student
+    from:
+      uri: direct
+      parameters:
+        name: charge-student
+      steps:
+        - transform:
+            id: to-charge
+            description: Charge request
+            expression:
+              groovy:
+                resultType: java.lang.String
+                expression: resource:classpath:map/build-charge-request.groovy
+        - setVariables:
+            id: charge-request
+            variables:
+              - name: method
+                expression:
+                  constant:
+                    expression: POST
+              - name: path
+                expression:
+                  simple:
+                    expression: /charges
+              - name: idempotencyKey
+                expression:
+                  simple:
+                    expression: "${variable.enrollmentKey}:charge"
+        - to:
+            id: charge
+            uri: direct
+            parameters:
+              name: call-payments
+        - choice:
+            id: is-charged
+            when:
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 500"
+                steps:
+                  - setVariable:
+                      id: type-charge-down
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: PAYMENTS:UNAVAILABLE
+                  - throwException:
+                      id: raise-charge-down
+                      message: Payments System API indisponível; resultado da cobrança desconhecido
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 400"
+                steps:
+                  - setVariable:
+                      id: type-charge-error
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:INTEGRATION_ERROR
+                  - throwException:
+                      id: raise-charge-error
+                      message: Payments System API rejeitou o pedido de cobrança
+                      exceptionType: java.lang.IllegalStateException
+        - unmarshal:
+            id: read-charge
+            description: JSON to a Map
+            json: {}
+        - setVariable:
+            id: keep-charge
+            name: charge
+            expression:
+              simple:
+                expression: "${body}"
+        - filter:
+            id: is-declined
+            expression:
+              simple:
+                expression: "${variable.charge[status]} != 'APPROVED'"
+            steps:
+              - to:
+                  id: give-back-seat
+                  uri: direct
+                  parameters:
+                    name: release-seat
+              - setVariable:
+                  id: type-payment-declined
+                  name: errorType
+                  expression:
+                    constant:
+                      expression: ENROLLMENT:PAYMENT_DECLINED
+              - throwException:
+                  id: raise-payment-declined
+                  message: Pagamento não aprovado
+                  exceptionType: java.lang.IllegalStateException
+- route:
+    id: confirm-reservation
+    description: 5. Confirm the seat
+    from:
+      uri: direct
+      parameters:
+        name: confirm-reservation
+      steps:
+        - filter:
+            id: no-reservation-id
+            expression:
+              simple:
+                expression: "${variable.reservation[id]} == null"
+            steps:
+              - setVariable:
+                  id: type-expression
+                  name: errorType
+                  expression:
+                    constant:
+                      expression: MULE:EXPRESSION
+              - throwException:
+                  id: raise-expression
+                  message: The reservation has no identifier, it cannot be confirmed
+                  exceptionType: java.lang.IllegalStateException
+        - setVariables:
+            id: confirm-request
+            variables:
+              - name: method
+                expression:
+                  constant:
+                    expression: POST
+              - name: path
+                expression:
+                  simple:
+                    expression: "/reservations/${variable.reservation[id]}/confirmation"
+              - name: idempotencyKey
+                expression:
+                  simple:
+                    expression: "${variable.enrollmentKey}:confirm"
+        - setBody:
+            id: confirm-no-body
+            expression:
+              simple:
+                expression: "${null}"
+        - to:
+            id: confirm
+            uri: direct
+            parameters:
+              name: call-studio
+        - choice:
+            id: is-confirmed
+            when:
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 500"
+                steps:
+                  - setVariable:
+                      id: type-confirm-down
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: STUDIO:UNAVAILABLE
+                  - throwException:
+                      id: raise-confirm-down
+                      message: Studio System API indisponível
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} == 409"
+                steps:
+                  - log:
+                      id: log-refund
+                      message: "enrollment.refund.required reservation=${variable.reservation[id]} charge=${variable.charge[id]}"
+                      loggingLevel: ERROR
+                  - setVariable:
+                      id: type-reservation-expired
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:RESERVATION_EXPIRED
+                  - throwException:
+                      id: raise-reservation-expired
+                      message: A reserva expirou antes da confirmação; estorno pendente
+                      exceptionType: java.lang.IllegalStateException
+              - expression:
+                  simple:
+                    expression: "${header.CamelHttpResponseCode} >= 400"
+                steps:
+                  - setVariable:
+                      id: type-confirm-error
+                      name: errorType
+                      expression:
+                        constant:
+                          expression: ENROLLMENT:INTEGRATION_ERROR
+                  - throwException:
+                      id: raise-confirm-error
+                      message: Resposta inesperada da Studio System API ao confirmar
+                      exceptionType: java.lang.IllegalStateException
+        - unmarshal:
+            id: read-confirmed
+            description: JSON to a Map
+            json: {}
+        - setVariable:
+            id: keep-confirmed
+            name: reservation
+            expression:
+              simple:
+                expression: "${body}"
+- route:
+    id: release-seat
+    description: "Undo: release the seat"
+    from:
+      uri: direct
+      parameters:
+        name: release-seat
+      steps:
+        - doTry:
+            id: try-release
+            steps:
+              - setVariables:
+                  id: release-request
+                  variables:
+                    - name: method
+                      expression:
+                        constant:
+                          expression: DELETE
+                    - name: path
+                      expression:
+                        simple:
+                          expression: "/reservations/${variable.reservation[id]}"
+                    - name: idempotencyKey
+                      expression:
+                        simple:
+                          expression: "${null}"
+              - setBody:
+                  id: release-no-body
+                  expression:
+                    simple:
+                      expression: "${null}"
+              - to:
+                  id: release
+                  uri: direct
+                  parameters:
+                    name: call-studio
+              - filter:
+                  id: not-released
+                  expression:
+                    simple:
+                      expression: "${header.CamelHttpResponseCode} >= 400"
+                  steps:
+                    - setVariable:
+                        id: type-compensation-failed
+                        name: errorType
+                        expression:
+                          constant:
+                            expression: ENROLLMENT:COMPENSATION_FAILED
+                    - throwException:
+                        id: raise-compensation-failed
+                        message: Studio System API não liberou a reserva
+                        exceptionType: java.lang.IllegalStateException
+              - log:
+                  id: log-released
+                  message: "enrollment.seat.released reservation=${variable.reservation[id]}"
+              - doCatch:
+                  exception:
+                    - java.lang.Exception
+                  steps:
+                    - log:
+                        id: log-not-released
+                        message: "enrollment.compensation.failed reservation=${variable.reservation[id]} cause=${exception.message}"
+                        loggingLevel: WARN
+- route:
+    id: sync-receivable
+    description: 6. Register in the ERP
+    from:
+      uri: direct
+      parameters:
+        name: sync-receivable
+      steps:
+        - doTry:
+            id: try-erp
+            steps:
+              - transform:
+                  id: to-receivable
+                  description: Receivable request
+                  expression:
+                    groovy:
+                      resultType: java.lang.String
+                      expression: resource:classpath:map/build-receivable-request.groovy
+              - setVariables:
+                  id: receivable-request
+                  variables:
+                    - name: method
+                      expression:
+                        constant:
+                          expression: POST
+                    - name: path
+                      expression:
+                        simple:
+                          expression: /receivables
+                    - name: idempotencyKey
+                      expression:
+                        simple:
+                          expression: "${variable.enrollmentKey}:receivable"
+              - to:
+                  id: register
+                  uri: direct
+                  parameters:
+                    name: call-finerp
+              - choice:
+                  id: is-registered
+                  when:
+                    - expression:
+                        simple:
+                          expression: "${header.CamelHttpResponseCode} >= 500"
+                      steps:
+                        - setVariable:
+                            id: type-unavailable
+                            name: errorType
+                            expression:
+                              constant:
+                                expression: FINERP:UNAVAILABLE
+                        - throwException:
+                            id: raise-unavailable
+                            message: FinERP System API indisponível
+                            exceptionType: java.lang.IllegalStateException
+                    - expression:
+                        simple:
+                          expression: "${header.CamelHttpResponseCode} >= 400"
+                      steps:
+                        - setVariable:
+                            id: type-erp-rejected
+                            name: errorType
+                            expression:
+                              constant:
+                                expression: ENROLLMENT:ERP_REJECTED
+                        - throwException:
+                            id: raise-erp-rejected
+                            message: FinERP System API rejeitou o título
+                            exceptionType: java.lang.IllegalStateException
+              - unmarshal:
+                  id: read-receivable
+                  description: JSON to a Map
+                  json: {}
+              - setVariable:
+                  id: erp-synced
+                  name: erpSync
+                  expression:
+                    simple:
+                      expression: "${map('status','SYNCED','receivableId',${body[id]})}"
+              - doCatch:
+                  exception:
+                    - java.lang.Exception
+                  steps:
+                    - setVariable:
+                        id: erp-pending
+                        name: erpSync
+                        expression:
+                          simple:
+                            expression: "${map('status','PENDING')}"
+                    - log:
+                        id: log-erp-pending
+                        message: "enrollment.erp-sync.pending reservation=${variable.reservation[id]} type=${variable.errorType} cause=${exception.message}"
+                        loggingLevel: WARN
